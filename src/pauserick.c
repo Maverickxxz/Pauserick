@@ -95,6 +95,7 @@ typedef struct {
     int miniEnabled, miniEveryMin, miniDurSec;
     int longEnabled, longEveryMin, longDurMin;
     int miniWarnSec, longWarnSec; /* warning before each kind of break, 0 = none */
+    int audioDuringBreak; /* leave playing media alone when a break starts */
     int sound;
     int idlePause;     /* pause when the PC is idle */
     int idlePauseMin;  /* ...for this long */
@@ -116,7 +117,7 @@ enum {
     S_MINI_RUNNING, S_BREAK_RUNNING, S_PAUSED, S_PAUSED_IDLE, S_NONE,
     S_TAKE_MINI, S_TAKE_LONG, S_SETTINGS_MENU, S_EXIT,
     S_DLG_TITLE, S_ENABLE_MINI, S_ENABLE_LONG, S_EVERY, S_DURATION, S_OFF,
-    S_GENERAL, S_AUTOSTART, S_STRICT, S_SOUND, S_WARN, S_IDLE,
+    S_GENERAL, S_AUTOSTART, S_STRICT, S_BREAK_AUDIO, S_SOUND, S_WARN, S_IDLE,
     S_WHEN_BACK, S_RESUME_RESTART, S_RESUME_CONTINUE,
     S_MINI_DESC, S_LONG_DESC, S_IDLE_GROUP, S_IDLE_DESC, S_AFTER, S_GAMING_DESC, S_GAMES_AUTO,
     S_STRICT_HINT, S_AUTOUPDATE, S_UPD_NOTIFY, S_UPD_KEEP,
@@ -158,6 +159,7 @@ static const WCHAR *const STR[LANG_COUNT][S_COUNT] = {
         [S_GENERAL]       = L"General",
         [S_AUTOSTART]     = L"Start with Windows",
         [S_STRICT]        = L"Block Task Manager during breaks",
+        [S_BREAK_AUDIO]   = L"Background audio during breaks",
         [S_SOUND]         = L"Sound when a break ends",
         [S_WARN]          = L"Warn before",
         [S_IDLE]          = L"Pause if idle for",
@@ -238,6 +240,7 @@ static const WCHAR *const STR[LANG_COUNT][S_COUNT] = {
         [S_GENERAL]       = L"Generale",
         [S_AUTOSTART]     = L"Avvia con Windows",
         [S_STRICT]        = L"Blocca Task Manager durante le pause",
+        [S_BREAK_AUDIO]   = L"Audio in background durante la pausa",
         [S_SOUND]         = L"Suono alla fine della pausa",
         [S_WARN]          = L"Preavviso",
         [S_IDLE]          = L"Pausa se inattivo per",
@@ -383,6 +386,7 @@ static void settings_load(void)
     g_cfg.idlePause      = ini_int(L"General", L"IdlePause", oldIdle == 0 ? 0 : 1, 0, 1);
     g_cfg.idlePauseMin   = ini_int(L"General", L"IdlePauseMinutes", 3, LIM_IDLE);
     g_cfg.idleContinue   = ini_int(L"General", L"IdleContinue", 0, 0, 1);
+    g_cfg.audioDuringBreak = ini_int(L"General", L"AudioDuringBreak", 0, 0, 1);
     g_cfg.sound          = ini_int(L"General", L"SoundAtEnd", 1, 0, 1);
     g_cfg.lang           = ini_int(L"General", L"Language", LANG_EN, 0, LANG_COUNT - 1);
     g_cfg.gaming         = ini_int(L"Gaming", L"Enabled", 1, 0, 1);
@@ -406,6 +410,7 @@ static void settings_save(void)
     ini_put(L"General", L"IdlePauseMinutes", g_cfg.idlePauseMin);
     ini_put(L"General", L"IdleContinue", g_cfg.idleContinue);
     WritePrivateProfileStringW(L"General", L"IdleResetMinutes", NULL, g_ini); /* replaced by the three above */
+    ini_put(L"General", L"AudioDuringBreak", g_cfg.audioDuringBreak);
     ini_put(L"General", L"SoundAtEnd", g_cfg.sound);
     ini_put(L"General", L"Language", g_cfg.lang);
     ini_put(L"Gaming", L"Enabled", g_cfg.gaming);
@@ -476,11 +481,11 @@ static const WCHAR *resume_name(int cont) { return cont ? L"continue with the ti
 static void log_settings(const WCHAR *prefix, const Settings *s)
 {
     log_info(L"%s: mini break %s every %d min for %d s, warning %d s | break %s every %d min for %d min, warning %d s | "
-             L"pause if idle %s, after %d min, when back %s | sound %s | gaming mode %s | other games '%s' | language %s | "
-             L"update check %s, notification %s",
+             L"pause if idle %s, after %d min, when back %s | audio during breaks %s | sound at the end %s | "
+             L"gaming mode %s | other games '%s' | language %s | update check %s, notification %s",
              prefix, onoff(s->miniEnabled), s->miniEveryMin, s->miniDurSec, s->miniWarnSec, onoff(s->longEnabled),
              s->longEveryMin, s->longDurMin, s->longWarnSec, onoff(s->idlePause), s->idlePauseMin, resume_name(s->idleContinue),
-             onoff(s->sound), onoff(s->gaming), s->games, s->lang == LANG_IT ? L"Italiano" : L"English",
+             onoff(s->audioDuringBreak), onoff(s->sound), onoff(s->gaming), s->games, s->lang == LANG_IT ? L"Italiano" : L"English",
              onoff(s->autoUpdate), onoff(s->updateNotify));
 }
 
@@ -504,6 +509,7 @@ static void log_settings_diff(const Settings *a, const Settings *b)
     if (a->idleContinue != b->idleContinue)
         log_info(L"Setting changed: when back from an idle pause %s -> %s", resume_name(a->idleContinue),
                  resume_name(b->idleContinue));
+    LOG_FLAG(audioDuringBreak, L"audio during breaks");
     LOG_FLAG(sound, L"sound at the end");
     LOG_FLAG(gaming, L"gaming mode");
     LOG_FLAG(autoUpdate, L"update check");
@@ -1629,8 +1635,8 @@ static int is_passthrough_window(HWND w)
 
 /* ------------------------------------------------------------ pause media */
 /*
- * When a break starts, whatever is playing (a video in the browser, Spotify, a
- * film app...) is paused through Windows' own media controls: the panel shown
+ * By default, a break pauses playing media (a video in the browser, Spotify,
+ * a film app...) through Windows' own media controls: the panel shown
  * with the volume, which the keyboard media keys also drive. Only the system
  * media service is asked: no message, handle or input goes to the players.
  * It is always "pause", never "play/pause", so nothing silent starts playing.
@@ -1737,6 +1743,11 @@ static DWORD WINAPI media_pause_thread(LPVOID unused)
     if (name) WindowsDeleteString(name);
     RoUninitialize();
     return 0;
+}
+
+static int should_pause_media(void)
+{
+    return g_show && !g_cfg.audioDuringBreak;
 }
 
 static void media_pause_start(void)
@@ -1916,7 +1927,7 @@ static void start_break(int type, const WCHAR *why)
         tick();
         return;
     }
-    if (g_show) media_pause_start(); /* the video or music playing behind the break screen stops */
+    if (should_pause_media()) media_pause_start();
     WCHAR screens[200];
     describe_screens(screens, ARRAYSIZE(screens));
     log_info(L"%s started (%s): %u s on %d screen(s) [%s], keyboard and mouse blocked", break_name(type), why,
@@ -3189,8 +3200,8 @@ static const struct { int ctl, str; } DLG_TEXTS[] = {
     { IDC_LONG_ENABLE, S_ENABLE_LONG },   { IDC_LBL_LONG_EVERY, S_EVERY },  { IDC_LBL_LONG_DUR, S_DURATION },
     { IDC_LBL_LONG_WARN, S_WARN },
     { IDC_IDLE_ENABLE, S_IDLE },          { IDC_LBL_IDLE_AFTER, S_AFTER },  { IDC_LBL_RESUME, S_WHEN_BACK },
-    { IDC_AUTOSTART, S_AUTOSTART },       { IDC_STRICT, S_STRICT },         { IDC_SOUND, S_SOUND },
-    { IDC_AUTOUPDATE, S_AUTOUPDATE },     { IDC_UPDNOTIFY, S_UPD_NOTIFY },
+    { IDC_AUTOSTART, S_AUTOSTART },       { IDC_STRICT, S_STRICT },         { IDC_BREAK_AUDIO, S_BREAK_AUDIO },
+    { IDC_SOUND, S_SOUND },               { IDC_AUTOUPDATE, S_AUTOUPDATE }, { IDC_UPDNOTIFY, S_UPD_NOTIFY },
     { IDC_GAMING, S_GAMING },             { IDC_LBL_GAMES, S_GAMES_HINT },  { IDC_PICK_GAMES, S_PICK },
     { IDC_LBL_GAMES_AUTO, S_GAMES_AUTO },
     { IDC_LBL_LANG, S_LANGUAGE },         { IDCANCEL, S_CLOSE },            { IDC_GITHUB, S_GITHUB },
@@ -3246,7 +3257,8 @@ static RECT child_rect(HWND d, int id)
 static int is_card_switch(int id) { return id == IDC_MINI_ENABLE || id == IDC_LONG_ENABLE || id == IDC_IDLE_ENABLE || id == IDC_GAMING; }
 static int is_row_switch(int id)
 {
-    return id == IDC_AUTOSTART || id == IDC_STRICT || id == IDC_SOUND || id == IDC_AUTOUPDATE || id == IDC_UPDNOTIFY;
+    return id == IDC_AUTOSTART || id == IDC_STRICT || id == IDC_BREAK_AUDIO || id == IDC_SOUND ||
+           id == IDC_AUTOUPDATE || id == IDC_UPDNOTIFY;
 }
 
 /* Windows 11's icon font, or Windows 10's; NULL if neither is installed (no icons then). */
@@ -3691,6 +3703,7 @@ static void dlg_save_values(HWND d)
     Settings n = g_cfg;
     n.miniEnabled = IsDlgButtonChecked(d, IDC_MINI_ENABLE) == BST_CHECKED;
     n.longEnabled = IsDlgButtonChecked(d, IDC_LONG_ENABLE) == BST_CHECKED;
+    n.audioDuringBreak = IsDlgButtonChecked(d, IDC_BREAK_AUDIO) == BST_CHECKED;
     n.sound       = IsDlgButtonChecked(d, IDC_SOUND) == BST_CHECKED;
     n.idlePause   = IsDlgButtonChecked(d, IDC_IDLE_ENABLE) == BST_CHECKED;
     n.idleContinue = SendDlgItemMessageW(d, IDC_RESUME, CB_GETCURSEL, 0, 0) == 1;
@@ -4130,6 +4143,7 @@ static INT_PTR CALLBACK settings_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
         SendDlgItemMessageW(d, IDC_LANG, CB_SETCURSEL, (WPARAM)g_cfg.lang, 0);
         CheckDlgButton(d, IDC_MINI_ENABLE, g_cfg.miniEnabled ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(d, IDC_LONG_ENABLE, g_cfg.longEnabled ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(d, IDC_BREAK_AUDIO, g_cfg.audioDuringBreak ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(d, IDC_SOUND, g_cfg.sound ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(d, IDC_IDLE_ENABLE, g_cfg.idlePause ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(d, IDC_GAMING, g_cfg.gaming ? BST_CHECKED : BST_UNCHECKED);
@@ -4171,6 +4185,7 @@ static INT_PTR CALLBACK settings_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
         case IDC_RESUME:
             if (code == CBN_SELCHANGE) dlg_save_values(d);
             return TRUE;
+        case IDC_BREAK_AUDIO:
         case IDC_SOUND:
         case IDC_UPDNOTIFY:
             if (code == BN_CLICKED) dlg_save_values(d);
@@ -4687,6 +4702,18 @@ static void selftest(const WCHAR *outPath, int cycles, int audioOnly)
         KillTimer(dlg, DLG_TIMER_SAVE);
         dlg_save_values(dlg); /* the wheel saves after a short delay: do it now */
         n += wsprintfA(out + n, "slider: wheel up 2 notches -> saved %d min (2 steps up)\r\n", g_cfg.miniEveryMin);
+
+        /* 6. Background playback is saved separately from the end sound. */
+        int audio = g_cfg.audioDuringBreak, sound = g_cfg.sound;
+        int ok = (IsDlgButtonChecked(dlg, IDC_BREAK_AUDIO) == BST_CHECKED) == audio;
+        for (int i = 0; i < 2; i++) {
+            SendDlgItemMessageW(dlg, IDC_BREAK_AUDIO, BM_CLICK, 0, 0);
+            audio = !audio;
+            ok &= g_cfg.audioDuringBreak == audio && g_cfg.sound == sound;
+            settings_load();
+            ok &= g_cfg.audioDuringBreak == audio && g_cfg.sound == sound;
+        }
+        n += wsprintfA(out + n, "audio during breaks: toggle, save and reload, end sound unchanged: %s\r\n", ok ? "OK" : "FAILED");
         DestroyWindow(dlg);
     }
     HANDLE f = CreateFileW(outPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
@@ -5257,7 +5284,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE prev, PWSTR cmdLine, int show)
     if (selftestOut) { selftest(selftestOut, selftestCycles, selftestAudio); return 0; }
     if (idletestOut) { idletest(idletestOut); return 0; }
     if (menutestX >= 0) { menutest(menutestX, menutestY); return 0; }
-    if (pauseMediaTest) { media_pause_thread(NULL); return 0; }
+    if (pauseMediaTest) {
+        if (should_pause_media()) media_pause_thread(NULL);
+        return 0;
+    }
 #endif
     WTSRegisterSessionNotification(g_main, NOTIFY_FOR_THIS_SESSION);
 #ifdef PAUSERICK_TEST_TASK

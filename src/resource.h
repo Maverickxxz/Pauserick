@@ -35,6 +35,7 @@
 #define IDC_UPDATE          1036 /* header link: check now / install the new version */
 #define IDC_GITHUB          1037 /* header: GitHub mark, opens the project page */
 #define IDC_UPDNOTIFY       1038 /* update notification: the window offering a new version */
+#define IDC_BREAK_AUDIO     1039 /* keep media playing during breaks */
 
 #define IDC_STATUS          1031
 

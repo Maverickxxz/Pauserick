@@ -102,6 +102,7 @@ The window follows the Windows 11 look: a header with the logo, the live status 
 | Break: warn before | The same notice before a break, with its own slider (Off by default). A warning set in an earlier version (one slider for both) carries over to both |
 | Start with Windows | On or off at any time. Normally this is an HKCU `Run` entry. With Task Manager blocking on, it is the logon trigger of that task |
 | Block Task Manager during breaks | Off by default. When on, Pauserick runs from `C:\Program Files\Pauserick` with admin rights, through a scheduled task named "Pauserick". That lets it disable Task Manager during breaks and also block input aimed at elevated windows |
+| Background audio during breaks | Off by default. Turn it on to keep listening to videos, music or podcasts during mini breaks and longer breaks |
 | Sound when a break ends | Windows "Asterisk" system sound |
 | Automatic updates | On by default: it looks for a new version when it starts and once a day. See [Updates](#updates) |
 | Update notification | Shown while Automatic updates is on; on by default. A new version is offered in a window by itself. Off: no window, the new version shows only in Settings (**Install version X** in the top right corner) and in the tray menu. It can also be turned off in the window itself (**Keep this notification on**) |
@@ -152,7 +153,7 @@ You can verify the first two points yourself: the exe's import table (`objdump -
 ## During a break
 
 - Every monitor turns black and shows the remaining time. Each screen gets its own window sized to that monitor, so any mix of resolutions, scaling and orientations works. Monitors plugged or unplugged during a break are picked up.
-- Whatever is playing (a video in the browser, Spotify, a film app) is paused when the break starts. Pauserick uses Windows' media controls for this, the panel next to the volume that the keyboard media keys also drive. It always sends "pause", never "play/pause", so nothing that was quiet starts playing. Playback is not resumed after the break. A player that doesn't show up in that panel keeps playing.
+- By default, Pauserick asks Windows to pause any playing audio or video when a break starts. This works with players that appear in the Windows media controls. Pauserick leaves paused players alone and doesn't resume playback after the break. With **Background audio during breaks** on, Pauserick skips the pause request so you can keep listening behind the break screen.
 - All keyboard and mouse input is swallowed by low-level hooks running on a dedicated high-priority thread. There is no skip or postpone.
 - Do Not Disturb / Focus has no effect, because the break screen is a window, not a notification.
 - **Limit set by Windows:** no application can block Ctrl+Alt+Del. With **Block Task Manager** on, Task Manager is disabled for the length of the break, so that screen only offers Lock, Switch user, Sign out and Power. With it off, Task Manager could still end the app.
